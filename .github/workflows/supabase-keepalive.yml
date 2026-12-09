@@ -1,0 +1,58 @@
+# Supabase keep-alive
+# Free-tier projects pause after ~7 days without activity. Run a tiny read
+# query every 2 days so the project stays up between bursts of development.
+# A failed run means the project is down (paused, or the password changed) —
+# GitHub emails the workflow's owner.
+name: Supabase keep-alive
+
+on:
+  schedule:
+    - cron: '17 3 */2 * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/supabase-keepalive.yml'
+
+permissions:
+  actions: write # re-enable this workflow (see last step)
+  contents: read
+
+concurrency:
+  group: supabase-keepalive
+  cancel-in-progress: false
+
+jobs:
+  ping:
+    name: Ping database
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      # Session pooler (IPv4). Same host as Heroku's runtime DB_HOST.
+      PGHOST: aws-1-ap-northeast-2.pooler.supabase.com
+      PGPORT: '5432'
+      PGDATABASE: postgres
+      PGUSER: postgres.${{ secrets.SUPABASE_PROJECT_ID }}
+      PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+      PGSSLMODE: require
+    steps:
+      - name: Require secrets
+        run: |
+          if [ "$PGUSER" = "postgres." ] || [ -z "$PGPASSWORD" ]; then
+            echo "::error::SUPABASE_PROJECT_ID and SUPABASE_DB_PASSWORD must be set."
+            exit 1
+          fi
+
+      - name: Query the database
+        run: |
+          users=$(psql -v ON_ERROR_STOP=1 -tAc 'select count(*) from public.users')
+          echo "Supabase is up ($users users)."
+
+      # GitHub disables scheduled workflows in public repos after 60 days
+      # without commits. Re-enabling through the API resets that timer.
+      - name: Keep this schedule enabled
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh api -X PUT
+          "repos/${{ github.repository }}/actions/workflows/supabase-keepalive.yml/enable"
