@@ -34,7 +34,7 @@ export class Posts {
   })
   visibility: VisibilityType
 
-  @Column({ nullable: true })
+  @Column({ type: 'varchar', nullable: true })
   image_url?: string | null
 
   @CreateDateColumn()
