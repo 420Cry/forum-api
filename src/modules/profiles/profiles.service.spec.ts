@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   NotFoundException,
 } from '@nestjs/common'
 import { Test, TestingModule } from '@nestjs/testing'
@@ -127,6 +128,7 @@ describe('ProfilesService', () => {
       usersService.findBySupabaseUid.mockResolvedValue({
         supabaseUid: UID,
         onboarded_at: new Date(),
+        role: 'Founder',
       })
       startupRepo.findOne.mockResolvedValue(null)
 
@@ -146,6 +148,7 @@ describe('ProfilesService', () => {
       usersService.findBySupabaseUid.mockResolvedValue({
         supabaseUid: UID,
         onboarded_at: new Date(),
+        role: 'Founder',
       })
       startupRepo.findOne.mockResolvedValue({ id: 'existing' })
 
@@ -175,6 +178,25 @@ describe('ProfilesService', () => {
           foundedAt: '2024-01-15',
         }),
       ).rejects.toThrow(BadRequestException)
+    })
+
+    it('rejects an investor creating a startup', async () => {
+      usersService.findBySupabaseUid.mockResolvedValue({
+        supabaseUid: UID,
+        onboarded_at: new Date(),
+        role: 'Investor',
+      })
+
+      await expect(
+        service.createStartup(UID, {
+          companyName: 'HelloWorld',
+          stage: 'pre_seed',
+          industry: 'Climate',
+          contactEmail: 'hello@example.com',
+          foundedAt: '2024-01-15',
+        }),
+      ).rejects.toThrow(ForbiddenException)
+      expect(startupRepo.save).not.toHaveBeenCalled()
     })
   })
 
@@ -270,6 +292,7 @@ describe('ProfilesService', () => {
       usersService.findBySupabaseUid.mockResolvedValue({
         supabaseUid: UID,
         onboarded_at: new Date(),
+        role: 'Investor',
       })
       investorRepo.findOne.mockResolvedValue(null)
 
@@ -283,6 +306,115 @@ describe('ProfilesService', () => {
 
       expect(result.firmName).toBe('North Bench')
       expect(result.minInvestmentUsd).toBe(50_000)
+    })
+
+    it('rejects a founder creating an investor profile', async () => {
+      usersService.findBySupabaseUid.mockResolvedValue({
+        supabaseUid: UID,
+        onboarded_at: new Date(),
+        role: 'Founder',
+      })
+
+      await expect(
+        service.createInvestor(UID, {
+          firmName: 'North Bench',
+          industry: 'Climate',
+          contactEmail: 'partners@example.com',
+        }),
+      ).rejects.toThrow(ForbiddenException)
+      expect(investorRepo.save).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('assertOwnsOrg', () => {
+    const ORG = '44444444-4444-4444-4444-444444444444'
+
+    it('passes when the user owns the startup', async () => {
+      startupRepo.findOne.mockResolvedValue({ id: ORG, user_id: UID })
+
+      await expect(
+        service.assertOwnsOrg(UID, { type: 'startup', id: ORG }),
+      ).resolves.toBeUndefined()
+      expect(startupRepo.findOne).toHaveBeenCalledWith({ where: { id: ORG } })
+      expect(investorRepo.findOne).not.toHaveBeenCalled()
+    })
+
+    it("403s for someone else's investor profile", async () => {
+      investorRepo.findOne.mockResolvedValue({ id: ORG, user_id: 'someone' })
+
+      await expect(
+        service.assertOwnsOrg(UID, { type: 'investor', id: ORG }),
+      ).rejects.toThrow(ForbiddenException)
+    })
+
+    it('403s for an unknown org id', async () => {
+      startupRepo.findOne.mockResolvedValue(null)
+
+      await expect(
+        service.assertOwnsOrg(UID, { type: 'startup', id: ORG }),
+      ).rejects.toThrow(ForbiddenException)
+    })
+  })
+
+  describe('orgAccountSummaries', () => {
+    const S1 = '55555555-5555-5555-5555-555555555555'
+    const I1 = '66666666-6666-6666-6666-666666666666'
+
+    it('batch-loads each type once and labels industry', async () => {
+      startupRepo.find.mockResolvedValue([
+        {
+          id: S1,
+          company_name: 'Acme',
+          industry: 'climate',
+          stage: 'seed',
+          views: 0,
+          connections: 0,
+        },
+      ])
+      investorRepo.find.mockResolvedValue([
+        {
+          id: I1,
+          firm_name: 'North Bench',
+          industry: 'fintech',
+          views: 0,
+          connections: 0,
+        },
+      ])
+
+      const map = await service.orgAccountSummaries([
+        { type: 'startup', id: S1 },
+        { type: 'startup', id: S1 },
+        { type: 'investor', id: I1 },
+      ])
+
+      expect(startupRepo.find).toHaveBeenCalledWith({
+        where: { id: In([S1]) },
+      })
+      expect(map.get(`startup:${S1}`)).toEqual(
+        expect.objectContaining({
+          name: 'Acme',
+          headline: 'Climate / seed',
+          accountType: 'startup',
+        }),
+      )
+      expect(map.get(`investor:${I1}`)).toEqual(
+        expect.objectContaining({
+          name: 'North Bench',
+          headline: 'fintech',
+          accountType: 'investor',
+        }),
+      )
+    })
+
+    it('skips the query for a type with no refs', async () => {
+      startupRepo.find.mockResolvedValue([])
+
+      const map = await service.orgAccountSummaries([
+        { type: 'startup', id: S1 },
+      ])
+
+      expect(investorRepo.find).not.toHaveBeenCalled()
+      expect(map.size).toBe(0)
     })
   })
 

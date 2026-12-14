@@ -9,8 +9,8 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm'
-import { postVisibility } from '../posts.type'
-import type { VisibilityType } from '../posts.type'
+import { postAuthorTypes, postVisibility } from '../posts.type'
+import type { PostAuthorType, VisibilityType } from '../posts.type'
 
 @Entity('posts')
 @Index(['createdAt', 'id'], { unique: true })
@@ -18,12 +18,22 @@ export class Posts {
   @PrimaryGeneratedColumn('uuid')
   id: string
 
-  @Column()
-  profile_id: string
+  @Column('uuid')
+  created_by_user_id: string
 
-  @ManyToOne(() => User)
-  @JoinColumn({ name: 'profile_id' })
-  author: User
+  @ManyToOne(() => User, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'created_by_user_id' })
+  creator: User
+
+  @Column({
+    type: 'enum',
+    enum: postAuthorTypes,
+  })
+  author_type: PostAuthorType
+
+  /** Startup or investor profile id, per `author_type`. */
+  @Column('uuid')
+  author_id: string
 
   @Column('text')
   content: string

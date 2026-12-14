@@ -49,18 +49,20 @@ describe('posts.mapper', () => {
 
   describe('toPostResponse', () => {
     const author: AccountSummary = {
-      id: '11111111-1111-1111-1111-111111111111',
-      name: 'Alex Morgan',
-      headline: 'Founder / Personal Account',
+      id: '33333333-3333-3333-3333-333333333333',
+      name: 'Acme Robotics',
+      headline: 'Robotics / Seed',
       location: null,
       avatarUrl: null,
-      href: '/u/alex-morgan',
-      accountType: 'user',
+      href: '/startup/33333333-3333-3333-3333-333333333333',
+      accountType: 'startup',
     }
 
     const basePost = {
       id: '22222222-2222-2222-2222-222222222222',
-      profile_id: author.id,
+      created_by_user_id: '11111111-1111-1111-1111-111111111111',
+      author_type: 'startup',
+      author_id: author.id,
       content: 'hello world',
       visibility: 'public',
       image_url: 'https://cdn.example.com/a.jpg',

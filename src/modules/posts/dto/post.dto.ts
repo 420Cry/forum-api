@@ -4,18 +4,25 @@ import {
   IsOptional,
   IsString,
   IsUrl,
+  IsUUID,
   MaxLength,
   ValidateIf,
 } from 'class-validator'
 import { POST_CONTENT_MAX_LENGTH } from '../posts.constants'
-import { postVisibility } from '../posts.type'
-import type { VisibilityType } from '../posts.type'
+import { postAuthorTypes, postVisibility } from '../posts.type'
+import type { PostAuthorType, VisibilityType } from '../posts.type'
 
 /**
- * `profile_id` is never accepted from the body — the controller always takes it
- * from `req.user.id`.
+ * `created_by_user_id` is never accepted from the body — the controller always
+ * takes it from `req.user.id`. `authorType` + `authorId` name the org to post as.
  */
 export class CreatePostDto {
+  @IsIn(postAuthorTypes)
+  authorType!: PostAuthorType
+
+  @IsUUID()
+  authorId!: string
+
   @IsString()
   @IsNotEmpty()
   @MaxLength(POST_CONTENT_MAX_LENGTH)

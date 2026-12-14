@@ -1,7 +1,13 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common'
+import {
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common'
 import { Test, TestingModule } from '@nestjs/testing'
 import { getRepositoryToken } from '@nestjs/typeorm'
-import { UsersService } from '../users/users.service'
+import type { AccountSummary } from '../profiles/profiles.mapper'
+import { ProfilesService } from '../profiles/profiles.service'
+import type { OrgRef } from '../profiles/profiles.service'
 import { Reactions } from '../reactions/entities/reactions.entity'
 import { Posts } from './entities/posts.entity'
 import { decodeCursor, encodeCursor } from './posts.cursor'
@@ -11,6 +17,8 @@ const VIEWER = '11111111-1111-1111-1111-111111111111'
 const OTHER = '22222222-2222-2222-2222-222222222222'
 const POST_A = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
 const POST_B = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'
+const STARTUP = 'cccccccc-cccc-cccc-cccc-cccccccccccc'
+const INVESTOR = 'dddddddd-dddd-dddd-dddd-dddddddddddd'
 
 type Chain = Record<string, jest.Mock>
 
@@ -39,22 +47,33 @@ function makeReactionsQb(raw: unknown[]): Chain {
   return qb
 }
 
-function makeUser(id: string) {
+function orgSummary(ref: OrgRef): AccountSummary {
   return {
-    supabaseUid: id,
-    url_key: `user-${id.slice(0, 4)}`,
-    name: 'Alex Morgan',
-    role: 'Founder',
+    id: ref.id,
+    name: `${ref.type} ${ref.id.slice(0, 4)}`,
+    headline: null,
     location: null,
-    avatar_url: null,
-    onboarded_at: new Date(),
+    avatarUrl: null,
+    href: `/${ref.type}/${ref.id}`,
+    accountType: ref.type,
   }
+}
+
+/** Resolves every ref, or only `known` ids when given. */
+function summariesFor(refs: OrgRef[], known?: string[]) {
+  return new Map(
+    refs
+      .filter((ref) => !known || known.includes(ref.id))
+      .map((ref) => [`${ref.type}:${ref.id}`, orgSummary(ref)]),
+  )
 }
 
 function makePost(over: Partial<Posts>): Posts {
   return {
     id: POST_A,
-    profile_id: VIEWER,
+    created_by_user_id: VIEWER,
+    author_type: 'startup',
+    author_id: STARTUP,
     content: 'hello',
     visibility: 'public',
     image_url: null,
@@ -74,9 +93,9 @@ describe('PostsService', () => {
     createQueryBuilder: jest.Mock
   }
   let reactionsRepo: { find: jest.Mock; createQueryBuilder: jest.Mock }
-  let usersService: {
-    findOnboardedBySupabaseUids: jest.Mock
-    ensureUrlKey: jest.Mock
+  let profilesService: {
+    assertOwnsOrg: jest.Mock
+    orgAccountSummaries: jest.Mock
   }
   let postsQb: Chain
   let reactionsQb: Chain
@@ -95,11 +114,11 @@ describe('PostsService', () => {
       find: jest.fn().mockResolvedValue([]),
       createQueryBuilder: jest.fn(() => reactionsQb),
     }
-    usersService = {
-      findOnboardedBySupabaseUids: jest
-        .fn()
-        .mockResolvedValue([makeUser(VIEWER)]),
-      ensureUrlKey: jest.fn((user: unknown) => Promise.resolve(user)),
+    profilesService = {
+      assertOwnsOrg: jest.fn().mockResolvedValue(undefined),
+      orgAccountSummaries: jest.fn((refs: OrgRef[]) =>
+        Promise.resolve(summariesFor(refs)),
+      ),
     }
 
     const module: TestingModule = await Test.createTestingModule({
@@ -107,7 +126,7 @@ describe('PostsService', () => {
         PostsService,
         { provide: getRepositoryToken(Posts), useValue: postsRepo },
         { provide: getRepositoryToken(Reactions), useValue: reactionsRepo },
-        { provide: UsersService, useValue: usersService },
+        { provide: ProfilesService, useValue: profilesService },
       ],
     }).compile()
 
@@ -129,7 +148,7 @@ describe('PostsService', () => {
       await service.getFeed(VIEWER, {})
       expect(postsQb.where).toHaveBeenCalledWith('post.deletedAt IS NULL')
       expect(postsQb.andWhere).toHaveBeenCalledWith(
-        expect.stringContaining('post.visibility = :pub'),
+        '(post.visibility = :pub OR post.created_by_user_id = :me)',
         { pub: 'public', me: VIEWER },
       )
     })
@@ -179,19 +198,39 @@ describe('PostsService', () => {
       )
     })
 
-    it('drops posts whose author cannot be resolved', async () => {
+    it('resolves startup and investor authors in one batch', async () => {
       postsQb.getMany.mockResolvedValue([
-        makePost({ id: POST_A, profile_id: VIEWER }),
-        makePost({ id: POST_B, profile_id: OTHER }),
-      ])
-      usersService.findOnboardedBySupabaseUids.mockResolvedValue([
-        makeUser(VIEWER),
+        makePost({ id: POST_A, author_type: 'startup', author_id: STARTUP }),
+        makePost({ id: POST_B, author_type: 'investor', author_id: INVESTOR }),
       ])
 
       const res = await service.getFeed(VIEWER, {})
 
+      expect(profilesService.orgAccountSummaries).toHaveBeenCalledTimes(1)
+      expect(profilesService.orgAccountSummaries).toHaveBeenCalledWith([
+        { type: 'startup', id: STARTUP },
+        { type: 'investor', id: INVESTOR },
+      ])
+      expect(res.items.map((item) => item.author.accountType)).toEqual([
+        'startup',
+        'investor',
+      ])
+      expect(res.items[1].author.id).toBe(INVESTOR)
+    })
+
+    it('drops posts whose author cannot be resolved', async () => {
+      postsQb.getMany.mockResolvedValue([
+        makePost({ id: POST_A, author_id: STARTUP }),
+        makePost({ id: POST_B, author_id: OTHER }),
+      ])
+      profilesService.orgAccountSummaries.mockImplementation(
+        (refs: OrgRef[]) => Promise.resolve(summariesFor(refs, [STARTUP])),
+      )
+
+      const res = await service.getFeed(VIEWER, {})
+
       expect(res.items).toHaveLength(1)
-      expect(res.items[0].author.id).toBe(VIEWER)
+      expect(res.items[0].author.id).toBe(STARTUP)
     })
 
     it('merges grouped reaction counts and the viewer reaction', async () => {
@@ -215,27 +254,52 @@ describe('PostsService', () => {
   })
 
   describe('createPost', () => {
-    it('stamps profile_id from the viewer and returns an empty reactionInfo', async () => {
+    it('posts as an owned org, stamping the creator from the viewer', async () => {
       postsRepo.save.mockImplementation((row: Partial<Posts>) =>
         Promise.resolve(makePost({ ...row, id: POST_A })),
       )
-      usersService.findOnboardedBySupabaseUids.mockResolvedValue([
-        makeUser(VIEWER),
-      ])
 
       const res = await service.createPost(VIEWER, {
+        authorType: 'investor',
+        authorId: INVESTOR,
         content: 'gm',
         visibility: 'public',
       })
 
+      expect(profilesService.assertOwnsOrg).toHaveBeenCalledWith(VIEWER, {
+        type: 'investor',
+        id: INVESTOR,
+      })
       expect(postsRepo.create).toHaveBeenCalledWith(
-        expect.objectContaining({ profile_id: VIEWER, content: 'gm' }),
+        expect.objectContaining({
+          created_by_user_id: VIEWER,
+          author_type: 'investor',
+          author_id: INVESTOR,
+          content: 'gm',
+        }),
+      )
+      expect(res.author).toEqual(
+        expect.objectContaining({ id: INVESTOR, accountType: 'investor' }),
       )
       expect(res.reactionInfo).toEqual({
         total: 0,
         counts: { back: 0, watch: 0, signal: 0, celebrate: 0, insight: 0 },
         viewerReaction: null,
       })
+    })
+
+    it('403s and saves nothing when the viewer does not own the org', async () => {
+      profilesService.assertOwnsOrg.mockRejectedValue(new ForbiddenException())
+
+      await expect(
+        service.createPost(VIEWER, {
+          authorType: 'startup',
+          authorId: STARTUP,
+          content: 'gm',
+          visibility: 'public',
+        }),
+      ).rejects.toBeInstanceOf(ForbiddenException)
+      expect(postsRepo.save).not.toHaveBeenCalled()
     })
   })
 
@@ -256,9 +320,9 @@ describe('PostsService', () => {
       ).rejects.toBeInstanceOf(NotFoundException)
     })
 
-    it('404s when the viewer is not the author (no existence leak)', async () => {
+    it('404s when the viewer is not the creator (no existence leak)', async () => {
       postsRepo.findOne.mockResolvedValue(
-        makePost({ id: POST_A, profile_id: OTHER }),
+        makePost({ id: POST_A, created_by_user_id: OTHER }),
       )
       await expect(
         service.updatePost(VIEWER, POST_A, { content: 'x' }),
@@ -269,16 +333,12 @@ describe('PostsService', () => {
       postsRepo.findOne.mockResolvedValue(
         makePost({
           id: POST_A,
-          profile_id: VIEWER,
+          created_by_user_id: VIEWER,
           content: 'old',
           visibility: 'private',
           image_url: 'https://cdn.example.com/x.jpg',
         }),
       )
-      usersService.findOnboardedBySupabaseUids.mockResolvedValue([
-        makeUser(VIEWER),
-      ])
-
       await service.updatePost(VIEWER, POST_A, { content: 'new' })
 
       expect(postsRepo.save).toHaveBeenCalledWith(
@@ -294,14 +354,10 @@ describe('PostsService', () => {
       postsRepo.findOne.mockResolvedValue(
         makePost({
           id: POST_A,
-          profile_id: VIEWER,
+          created_by_user_id: VIEWER,
           image_url: 'https://cdn.example.com/x.jpg',
         }),
       )
-      usersService.findOnboardedBySupabaseUids.mockResolvedValue([
-        makeUser(VIEWER),
-      ])
-
       await service.updatePost(VIEWER, POST_A, { imageUrl: null })
 
       expect(postsRepo.save).toHaveBeenCalledWith(
@@ -312,7 +368,7 @@ describe('PostsService', () => {
 
   describe('deletePost', () => {
     it('soft-deletes an owned post', async () => {
-      const post = makePost({ id: POST_A, profile_id: VIEWER })
+      const post = makePost({ id: POST_A, created_by_user_id: VIEWER })
       postsRepo.findOne.mockResolvedValue(post)
 
       await service.deletePost(VIEWER, POST_A)
@@ -323,9 +379,9 @@ describe('PostsService', () => {
       expect(post.deletedAt).toBeInstanceOf(Date)
     })
 
-    it('404s for a non-author', async () => {
+    it('404s for a non-creator', async () => {
       postsRepo.findOne.mockResolvedValue(
-        makePost({ id: POST_A, profile_id: OTHER }),
+        makePost({ id: POST_A, created_by_user_id: OTHER }),
       )
       await expect(service.deletePost(VIEWER, POST_A)).rejects.toBeInstanceOf(
         NotFoundException,

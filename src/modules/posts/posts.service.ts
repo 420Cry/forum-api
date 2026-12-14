@@ -5,11 +5,10 @@ import {
 } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
 import { In, Repository } from 'typeorm'
-import { personalAccountSummary } from '../profiles/profiles.mapper'
 import type { AccountSummary } from '../profiles/profiles.mapper'
+import { ProfilesService } from '../profiles/profiles.service'
 import { Reactions } from '../reactions/entities/reactions.entity'
 import type { ReactionType } from '../reactions/reactions.type'
-import { UsersService } from '../users/users.service'
 import {
   FEED_DEFAULT_LIMIT,
   FEED_MAX_LIMIT,
@@ -35,7 +34,7 @@ export class PostsService {
     private readonly postsRepo: Repository<Posts>,
     @InjectRepository(Reactions)
     private readonly reactionsRepo: Repository<Reactions>,
-    private readonly usersService: UsersService,
+    private readonly profilesService: ProfilesService,
   ) {}
 
   async getFeed(viewerId: string, q: FeedQueryDto): Promise<PostFeedResponse> {
@@ -72,7 +71,7 @@ export class PostsService {
     const qb = this.postsRepo
       .createQueryBuilder('post')
       .where('post.deletedAt IS NULL')
-      .andWhere('(post.visibility = :pub OR post.profile_id = :me)', {
+      .andWhere('(post.visibility = :pub OR post.created_by_user_id = :me)', {
         pub: 'public',
         me: viewerId,
       })
@@ -95,8 +94,14 @@ export class PostsService {
     viewerId: string,
     dto: CreatePostDto,
   ): Promise<PostResponse> {
+    await this.profilesService.assertOwnsOrg(viewerId, {
+      type: dto.authorType,
+      id: dto.authorId,
+    })
     const post = this.postsRepo.create({
-      profile_id: viewerId,
+      created_by_user_id: viewerId,
+      author_type: dto.authorType,
+      author_id: dto.authorId,
       content: dto.content,
       visibility: dto.visibility,
       image_url: dto.imageUrl ?? null,
@@ -135,7 +140,8 @@ export class PostsService {
     if (!post || post.deletedAt) {
       throw new NotFoundException('Post not found')
     }
-    if (post.profile_id !== viewerId) {
+    // Creator only for now; later, any member of the author org.
+    if (post.created_by_user_id !== viewerId) {
       throw new NotFoundException('Post not found')
     }
     return post
@@ -160,7 +166,9 @@ export class PostsService {
   ): Promise<PostResponse[]> {
     if (!posts.length) return []
 
-    const authorById = await this.loadAuthors(posts.map((p) => p.profile_id))
+    const authorByKey = await this.profilesService.orgAccountSummaries(
+      posts.map((p) => ({ type: p.author_type, id: p.author_id })),
+    )
     const postIds = posts.map((p) => p.id)
 
     const grouped = await this.reactionsRepo
@@ -187,7 +195,7 @@ export class PostsService {
 
     const responses: PostResponse[] = []
     for (const post of posts) {
-      const author = authorById.get(post.profile_id)
+      const author = authorByKey.get(`${post.author_type}:${post.author_id}`)
       if (!author) continue
 
       const rows = grouped
@@ -202,18 +210,5 @@ export class PostsService {
       )
     }
     return responses
-  }
-
-  private async loadAuthors(
-    profileIds: string[],
-  ): Promise<Map<string, AccountSummary>> {
-    const uniqueIds = [...new Set(profileIds)]
-    const users = await this.usersService.findOnboardedBySupabaseUids(uniqueIds)
-    const map = new Map<string, AccountSummary>()
-    for (const user of users) {
-      const ready = await this.usersService.ensureUrlKey(user)
-      map.set(ready.supabaseUid, personalAccountSummary(ready))
-    }
-    return map
   }
 }
