@@ -437,10 +437,10 @@ export class ProfilesService {
     const [startups, investors] = await Promise.all([
       startupIds.length
         ? this.startupRepo.find({ where: { id: In(startupIds) } })
-        : [],
+        : Promise.resolve<StartupProfiles[]>([]),
       investorIds.length
         ? this.investorRepo.find({ where: { id: In(investorIds) } })
-        : [],
+        : Promise.resolve<InvestorProfiles[]>([]),
     ])
 
     const labels = await this.tagsService.labelMap([

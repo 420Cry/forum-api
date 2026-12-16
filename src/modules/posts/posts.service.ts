@@ -5,7 +5,6 @@ import {
 } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
 import { In, Repository } from 'typeorm'
-import type { AccountSummary } from '../profiles/profiles.mapper'
 import { ProfilesService } from '../profiles/profiles.service'
 import { Reactions } from '../reactions/entities/reactions.entity'
 import type { ReactionType } from '../reactions/reactions.type'

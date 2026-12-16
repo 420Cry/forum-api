@@ -223,8 +223,8 @@ describe('PostsService', () => {
         makePost({ id: POST_A, author_id: STARTUP }),
         makePost({ id: POST_B, author_id: OTHER }),
       ])
-      profilesService.orgAccountSummaries.mockImplementation(
-        (refs: OrgRef[]) => Promise.resolve(summariesFor(refs, [STARTUP])),
+      profilesService.orgAccountSummaries.mockImplementation((refs: OrgRef[]) =>
+        Promise.resolve(summariesFor(refs, [STARTUP])),
       )
 
       const res = await service.getFeed(VIEWER, {})
