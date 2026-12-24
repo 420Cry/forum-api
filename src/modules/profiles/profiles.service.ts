@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common'
@@ -8,7 +9,9 @@ import { InjectRepository } from '@nestjs/typeorm'
 import { ILike, In, Not, Repository } from 'typeorm'
 import { Follows } from '../follows/entities/follows.entity'
 import type { FollowTargetType } from '../follows/follows.type'
+import type { PostAuthorType } from '../posts/posts.type'
 import { TagsService } from '../tags/tags.service'
+import type { User } from '../users/entities'
 import { UsersService } from '../users/users.service'
 import { LocationsService } from '../locations/locations.service'
 import { OccupationsService } from '../occupations/occupations.service'
@@ -29,6 +32,7 @@ import {
   toPublicUserProfile,
   toStartupResponse,
   startupAccountSummary,
+  startupHeadline,
   type AccountSummary,
   type InvestorProfileResponse,
   type PublicUserProfileResponse,
@@ -36,6 +40,8 @@ import {
 } from './profiles.mapper'
 
 type FindSort = 'newest' | 'name'
+
+export type OrgRef = { type: PostAuthorType; id: string }
 
 /** Comma-separated query values → unique non-empty tokens. */
 function parseMulti(value?: string): string[] {
@@ -49,6 +55,18 @@ function parseMulti(value?: string): string[] {
     out.push(token)
   }
   return out
+}
+
+function assertInvestmentRange(
+  min: number | string | null | undefined,
+  max: number | string | null | undefined,
+): void {
+  if (min == null || max == null) return
+  if (Number(max) < Number(min)) {
+    throw new BadRequestException(
+      'maxInvestmentUsd must not be lower than minInvestmentUsd',
+    )
+  }
 }
 
 @Injectable()
@@ -115,7 +133,10 @@ export class ProfilesService {
       if (account.accountType === 'startup' && startup) {
         return {
           ...account,
-          headline: `${labels.get(startup.industry) ?? startup.industry} / ${startup.stage}`,
+          headline: startupHeadline(
+            labels.get(startup.industry) ?? startup.industry,
+            startup.stage,
+          ),
         }
       }
       if (account.accountType === 'investor' && investor) {
@@ -132,7 +153,10 @@ export class ProfilesService {
     userId: string,
     dto: CreateStartupProfileDto,
   ): Promise<StartupProfileResponse> {
-    await this.requireOnboarded(userId)
+    const user = await this.requireOnboarded(userId)
+    if (user.role !== 'Founder') {
+      throw new ForbiddenException('Only founders can create a startup profile')
+    }
     const existing = await this.startupRepo.findOne({
       where: { user_id: userId },
     })
@@ -211,13 +235,19 @@ export class ProfilesService {
     userId: string,
     dto: CreateInvestorProfileDto,
   ): Promise<InvestorProfileResponse> {
-    await this.requireOnboarded(userId)
+    const user = await this.requireOnboarded(userId)
+    if (user.role !== 'Investor') {
+      throw new ForbiddenException(
+        'Only investors can create an investor profile',
+      )
+    }
     const existing = await this.investorRepo.findOne({
       where: { user_id: userId },
     })
     if (existing) {
       throw new ConflictException('Investor profile already exists')
     }
+    assertInvestmentRange(dto.minInvestmentUsd, dto.maxInvestmentUsd)
 
     const profile = this.investorRepo.create({
       user_id: userId,
@@ -264,6 +294,10 @@ export class ProfilesService {
     if (dto.maxInvestmentUsd !== undefined) {
       profile.max_investment_usd = dto.maxInvestmentUsd ?? undefined
     }
+    assertInvestmentRange(
+      profile.min_investment_usd,
+      profile.max_investment_usd,
+    )
 
     const saved = await this.investorRepo.save(profile)
     return toInvestorResponse(saved)
@@ -401,11 +435,65 @@ export class ProfilesService {
     if (!profile) throw new NotFoundException('Target investor not found')
   }
 
-  private async requireOnboarded(userId: string): Promise<void> {
+  /** Throws `ForbiddenException` unless `userId` owns the org. */
+  async assertOwnsOrg(userId: string, org: OrgRef): Promise<void> {
+    const repo: Repository<StartupProfiles | InvestorProfiles> =
+      org.type === 'startup' ? this.startupRepo : this.investorRepo
+    const profile = await repo.findOne({ where: { id: org.id } })
+    if (!profile || profile.user_id !== userId) {
+      throw new ForbiddenException('You cannot post as this account')
+    }
+  }
+
+  /** Account summaries keyed `${type}:${id}`; unknown orgs are left out. */
+  async orgAccountSummaries(
+    refs: OrgRef[],
+  ): Promise<Map<string, AccountSummary>> {
+    const idsOf = (type: PostAuthorType) => [
+      ...new Set(refs.filter((r) => r.type === type).map((r) => r.id)),
+    ]
+    const startupIds = idsOf('startup')
+    const investorIds = idsOf('investor')
+
+    const [startups, investors] = await Promise.all([
+      startupIds.length
+        ? this.startupRepo.find({ where: { id: In(startupIds) } })
+        : Promise.resolve<StartupProfiles[]>([]),
+      investorIds.length
+        ? this.investorRepo.find({ where: { id: In(investorIds) } })
+        : Promise.resolve<InvestorProfiles[]>([]),
+    ])
+
+    const labels = await this.tagsService.labelMap([
+      ...startups.map((s) => s.industry),
+      ...investors.map((i) => i.industry),
+    ])
+
+    const map = new Map<string, AccountSummary>()
+    for (const startup of startups) {
+      map.set(`startup:${startup.id}`, {
+        ...startupAccountSummary(startup),
+        headline: startupHeadline(
+          labels.get(startup.industry) ?? startup.industry,
+          startup.stage,
+        ),
+      })
+    }
+    for (const investor of investors) {
+      map.set(`investor:${investor.id}`, {
+        ...investorAccountSummary(investor),
+        headline: labels.get(investor.industry) ?? investor.industry,
+      })
+    }
+    return map
+  }
+
+  private async requireOnboarded(userId: string): Promise<User> {
     const user = await this.usersService.findBySupabaseUid(userId)
     if (!user?.onboarded_at) {
       throw new BadRequestException('Onboarding must be completed first')
     }
+    return user
   }
 
   private async searchUsers(params: {

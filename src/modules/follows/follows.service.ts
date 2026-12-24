@@ -12,6 +12,7 @@ import {
   investorAccountSummary,
   personalAccountSummary,
   startupAccountSummary,
+  startupHeadline,
   type AccountSummary,
 } from '../profiles/profiles.mapper'
 import { ProfilesService } from '../profiles/profiles.service'
@@ -337,7 +338,10 @@ export class FollowsService {
         const { startup, summary } = item
         return {
           ...summary,
-          headline: `${labels.get(startup.industry) ?? startup.industry} / ${startup.stage}`,
+          headline: startupHeadline(
+            labels.get(startup.industry) ?? startup.industry,
+            startup.stage,
+          ),
         }
       }
       const { investor, summary } = item

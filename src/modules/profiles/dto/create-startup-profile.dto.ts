@@ -5,18 +5,25 @@ import {
   IsOptional,
   IsString,
   IsUrl,
+  MaxLength,
   MinLength,
   ValidateIf,
 } from 'class-validator'
-import { startupProfilesStage } from '../profiles.type'
+import {
+  ORG_DESCRIPTION_MAX_LENGTH,
+  ORG_NAME_MAX_LENGTH,
+  startupProfilesStage,
+} from '../profiles.type'
 
 export class CreateStartupProfileDto {
   @IsString()
   @MinLength(2)
+  @MaxLength(ORG_NAME_MAX_LENGTH)
   companyName!: string
 
   @IsOptional()
   @IsString()
+  @MaxLength(ORG_DESCRIPTION_MAX_LENGTH)
   description?: string
 
   @IsEnum(startupProfilesStage)
@@ -52,10 +59,12 @@ export class UpdateStartupProfileDto {
   @IsOptional()
   @IsString()
   @MinLength(2)
+  @MaxLength(ORG_NAME_MAX_LENGTH)
   companyName?: string
 
   @IsOptional()
   @IsString()
+  @MaxLength(ORG_DESCRIPTION_MAX_LENGTH)
   description?: string
 
   @IsOptional()
