@@ -324,6 +324,62 @@ describe('ProfilesService', () => {
       ).rejects.toThrow(ForbiddenException)
       expect(investorRepo.save).not.toHaveBeenCalled()
     })
+
+    it('rejects a maximum below the minimum', async () => {
+      usersService.findBySupabaseUid.mockResolvedValue({
+        supabaseUid: UID,
+        onboarded_at: new Date(),
+        role: 'Investor',
+      })
+      investorRepo.findOne.mockResolvedValue(null)
+
+      await expect(
+        service.createInvestor(UID, {
+          firmName: 'North Bench',
+          industry: 'Climate',
+          contactEmail: 'partners@example.com',
+          minInvestmentUsd: 200_000,
+          maxInvestmentUsd: 50_000,
+        }),
+      ).rejects.toThrow(BadRequestException)
+      expect(investorRepo.save).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('updateInvestor', () => {
+    beforeEach(() => {
+      usersService.findBySupabaseUid.mockResolvedValue({
+        supabaseUid: UID,
+        onboarded_at: new Date(),
+        role: 'Investor',
+      })
+      investorRepo.findOne.mockResolvedValue({
+        id: '33333333-3333-3333-3333-333333333333',
+        user_id: UID,
+        firm_name: 'North Bench',
+        industry: 'climate',
+        contact_email: 'partners@example.com',
+        min_investment_usd: '50000',
+        max_investment_usd: '200000',
+        views: 0,
+        connections: 0,
+      })
+    })
+
+    it('rejects a new maximum below the stored minimum', async () => {
+      await expect(
+        service.updateInvestor(UID, { maxInvestmentUsd: 10_000 }),
+      ).rejects.toThrow(BadRequestException)
+      expect(investorRepo.save).not.toHaveBeenCalled()
+    })
+
+    it('saves a new maximum above the stored minimum', async () => {
+      const result = await service.updateInvestor(UID, {
+        maxInvestmentUsd: 300_000,
+      })
+
+      expect(result.maxInvestmentUsd).toBe(300_000)
+    })
   })
 
   describe('assertOwnsOrg', () => {
@@ -393,7 +449,7 @@ describe('ProfilesService', () => {
       expect(map.get(`startup:${S1}`)).toEqual(
         expect.objectContaining({
           name: 'Acme',
-          headline: 'Climate / seed',
+          headline: 'Climate / Seed',
           accountType: 'startup',
         }),
       )

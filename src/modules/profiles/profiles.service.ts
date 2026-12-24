@@ -32,6 +32,7 @@ import {
   toPublicUserProfile,
   toStartupResponse,
   startupAccountSummary,
+  startupHeadline,
   type AccountSummary,
   type InvestorProfileResponse,
   type PublicUserProfileResponse,
@@ -54,6 +55,18 @@ function parseMulti(value?: string): string[] {
     out.push(token)
   }
   return out
+}
+
+function assertInvestmentRange(
+  min: number | string | null | undefined,
+  max: number | string | null | undefined,
+): void {
+  if (min == null || max == null) return
+  if (Number(max) < Number(min)) {
+    throw new BadRequestException(
+      'maxInvestmentUsd must not be lower than minInvestmentUsd',
+    )
+  }
 }
 
 @Injectable()
@@ -120,7 +133,10 @@ export class ProfilesService {
       if (account.accountType === 'startup' && startup) {
         return {
           ...account,
-          headline: `${labels.get(startup.industry) ?? startup.industry} / ${startup.stage}`,
+          headline: startupHeadline(
+            labels.get(startup.industry) ?? startup.industry,
+            startup.stage,
+          ),
         }
       }
       if (account.accountType === 'investor' && investor) {
@@ -231,6 +247,7 @@ export class ProfilesService {
     if (existing) {
       throw new ConflictException('Investor profile already exists')
     }
+    assertInvestmentRange(dto.minInvestmentUsd, dto.maxInvestmentUsd)
 
     const profile = this.investorRepo.create({
       user_id: userId,
@@ -277,6 +294,10 @@ export class ProfilesService {
     if (dto.maxInvestmentUsd !== undefined) {
       profile.max_investment_usd = dto.maxInvestmentUsd ?? undefined
     }
+    assertInvestmentRange(
+      profile.min_investment_usd,
+      profile.max_investment_usd,
+    )
 
     const saved = await this.investorRepo.save(profile)
     return toInvestorResponse(saved)
@@ -452,7 +473,10 @@ export class ProfilesService {
     for (const startup of startups) {
       map.set(`startup:${startup.id}`, {
         ...startupAccountSummary(startup),
-        headline: `${labels.get(startup.industry) ?? startup.industry} / ${startup.stage}`,
+        headline: startupHeadline(
+          labels.get(startup.industry) ?? startup.industry,
+          startup.stage,
+        ),
       })
     }
     for (const investor of investors) {
