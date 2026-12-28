@@ -41,6 +41,7 @@ describe('ProfilesService', () => {
   }
   let tagsService: {
     labelMap: jest.Mock
+    findOneByKeyAndKind: jest.Mock
   }
   let followsRepo: {
     count: jest.Mock
@@ -96,6 +97,13 @@ describe('ProfilesService', () => {
         }
         return Promise.resolve(map)
       }),
+      findOneByKeyAndKind: jest.fn((key: string, kind: string) =>
+        Promise.resolve(
+          key === 'climate' && kind === 'industry'
+            ? { id: 1, key, name: 'Climate', kind }
+            : null,
+        ),
+      ),
     }
 
     const module: TestingModule = await Test.createTestingModule({
@@ -135,13 +143,35 @@ describe('ProfilesService', () => {
       const result = await service.createStartup(UID, {
         companyName: 'HelloWorld',
         stage: 'pre_seed',
-        industry: 'Climate',
+        industry: 'climate',
         contactEmail: 'hello@example.com',
         foundedAt: '2024-01-15',
       })
 
       expect(result.companyName).toBe('HelloWorld')
-      expect(startupRepo.save).toHaveBeenCalled()
+      expect(startupRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({ industry: 'climate' }),
+      )
+    })
+
+    it('rejects an unknown industry', async () => {
+      usersService.findBySupabaseUid.mockResolvedValue({
+        supabaseUid: UID,
+        onboarded_at: new Date(),
+        role: 'Founder',
+      })
+      startupRepo.findOne.mockResolvedValue(null)
+
+      await expect(
+        service.createStartup(UID, {
+          companyName: 'HelloWorld',
+          stage: 'pre_seed',
+          industry: 'made_up',
+          contactEmail: 'hello@example.com',
+          foundedAt: '2024-01-15',
+        }),
+      ).rejects.toThrow('Unknown industry: made_up')
+      expect(startupRepo.save).not.toHaveBeenCalled()
     })
 
     it('rejects when startup already exists', async () => {
@@ -156,7 +186,7 @@ describe('ProfilesService', () => {
         service.createStartup(UID, {
           companyName: 'HelloWorld',
           stage: 'pre_seed',
-          industry: 'Climate',
+          industry: 'climate',
           contactEmail: 'hello@example.com',
           foundedAt: '2024-01-15',
         }),
@@ -173,7 +203,7 @@ describe('ProfilesService', () => {
         service.createStartup(UID, {
           companyName: 'HelloWorld',
           stage: 'pre_seed',
-          industry: 'Climate',
+          industry: 'climate',
           contactEmail: 'hello@example.com',
           foundedAt: '2024-01-15',
         }),
@@ -191,12 +221,57 @@ describe('ProfilesService', () => {
         service.createStartup(UID, {
           companyName: 'HelloWorld',
           stage: 'pre_seed',
-          industry: 'Climate',
+          industry: 'climate',
           contactEmail: 'hello@example.com',
           foundedAt: '2024-01-15',
         }),
       ).rejects.toThrow(ForbiddenException)
       expect(startupRepo.save).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('updateStartup', () => {
+    beforeEach(() => {
+      usersService.findBySupabaseUid.mockResolvedValue({
+        supabaseUid: UID,
+        onboarded_at: new Date(),
+        role: 'Founder',
+      })
+      startupRepo.findOne.mockResolvedValue({
+        id: '22222222-2222-2222-2222-222222222222',
+        user_id: UID,
+        company_name: 'HelloWorld',
+        stage: 'pre_seed',
+        industry: 'fintech',
+        contact_email: 'hello@example.com',
+        founded_at: new Date('2024-01-15'),
+        views: 0,
+        connections: 0,
+      })
+    })
+
+    it('saves a known industry by key', async () => {
+      await service.updateStartup(UID, { industry: 'climate' })
+
+      expect(startupRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({ industry: 'climate' }),
+      )
+    })
+
+    it('rejects an unknown industry', async () => {
+      await expect(
+        service.updateStartup(UID, { industry: 'made_up' }),
+      ).rejects.toThrow('Unknown industry: made_up')
+      expect(startupRepo.save).not.toHaveBeenCalled()
+    })
+
+    it('skips the industry check when none is sent', async () => {
+      await service.updateStartup(UID, { companyName: 'NewName' })
+
+      expect(tagsService.findOneByKeyAndKind).not.toHaveBeenCalled()
+      expect(startupRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({ industry: 'fintech' }),
+      )
     })
   })
 
@@ -298,7 +373,7 @@ describe('ProfilesService', () => {
 
       const result = await service.createInvestor(UID, {
         firmName: 'North Bench',
-        industry: 'Climate',
+        industry: 'climate',
         contactEmail: 'partners@example.com',
         minInvestmentUsd: 50_000,
         maxInvestmentUsd: 200_000,
@@ -306,6 +381,27 @@ describe('ProfilesService', () => {
 
       expect(result.firmName).toBe('North Bench')
       expect(result.minInvestmentUsd).toBe(50_000)
+      expect(investorRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({ industry: 'climate' }),
+      )
+    })
+
+    it('rejects an unknown industry', async () => {
+      usersService.findBySupabaseUid.mockResolvedValue({
+        supabaseUid: UID,
+        onboarded_at: new Date(),
+        role: 'Investor',
+      })
+      investorRepo.findOne.mockResolvedValue(null)
+
+      await expect(
+        service.createInvestor(UID, {
+          firmName: 'North Bench',
+          industry: 'made_up',
+          contactEmail: 'partners@example.com',
+        }),
+      ).rejects.toThrow('Unknown industry: made_up')
+      expect(investorRepo.save).not.toHaveBeenCalled()
     })
 
     it('rejects a founder creating an investor profile', async () => {
@@ -318,7 +414,7 @@ describe('ProfilesService', () => {
       await expect(
         service.createInvestor(UID, {
           firmName: 'North Bench',
-          industry: 'Climate',
+          industry: 'climate',
           contactEmail: 'partners@example.com',
         }),
       ).rejects.toThrow(ForbiddenException)
@@ -336,7 +432,7 @@ describe('ProfilesService', () => {
       await expect(
         service.createInvestor(UID, {
           firmName: 'North Bench',
-          industry: 'Climate',
+          industry: 'climate',
           contactEmail: 'partners@example.com',
           minInvestmentUsd: 200_000,
           maxInvestmentUsd: 50_000,
@@ -379,6 +475,14 @@ describe('ProfilesService', () => {
       })
 
       expect(result.maxInvestmentUsd).toBe(300_000)
+      expect(tagsService.findOneByKeyAndKind).not.toHaveBeenCalled()
+    })
+
+    it('rejects an unknown industry', async () => {
+      await expect(
+        service.updateInvestor(UID, { industry: 'made_up' }),
+      ).rejects.toThrow('Unknown industry: made_up')
+      expect(investorRepo.save).not.toHaveBeenCalled()
     })
   })
 

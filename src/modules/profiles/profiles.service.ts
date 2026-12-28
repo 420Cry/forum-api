@@ -164,6 +164,8 @@ export class ProfilesService {
       throw new ConflictException('Startup profile already exists')
     }
 
+    await this.assertIndustry(dto.industry)
+
     const profile = this.startupRepo.create({
       user_id: userId,
       company_name: dto.companyName,
@@ -193,7 +195,10 @@ export class ProfilesService {
     if (dto.companyName !== undefined) profile.company_name = dto.companyName
     if (dto.description !== undefined) profile.description = dto.description
     if (dto.stage !== undefined) profile.stage = dto.stage
-    if (dto.industry !== undefined) profile.industry = dto.industry
+    if (dto.industry !== undefined) {
+      await this.assertIndustry(dto.industry)
+      profile.industry = dto.industry
+    }
     if (dto.websiteUrl !== undefined) {
       profile.website_url = dto.websiteUrl || undefined
     }
@@ -248,6 +253,7 @@ export class ProfilesService {
       throw new ConflictException('Investor profile already exists')
     }
     assertInvestmentRange(dto.minInvestmentUsd, dto.maxInvestmentUsd)
+    await this.assertIndustry(dto.industry)
 
     const profile = this.investorRepo.create({
       user_id: userId,
@@ -277,7 +283,10 @@ export class ProfilesService {
 
     if (dto.firmName !== undefined) profile.firm_name = dto.firmName
     if (dto.description !== undefined) profile.description = dto.description
-    if (dto.industry !== undefined) profile.industry = dto.industry
+    if (dto.industry !== undefined) {
+      await this.assertIndustry(dto.industry)
+      profile.industry = dto.industry
+    }
     if (dto.contactEmail !== undefined) profile.contact_email = dto.contactEmail
     if (dto.avatarUrl !== undefined) {
       profile.avatar_url = dto.avatarUrl || undefined
@@ -486,6 +495,11 @@ export class ProfilesService {
       })
     }
     return map
+  }
+
+  private async assertIndustry(key: string): Promise<void> {
+    const tag = await this.tagsService.findOneByKeyAndKind(key, 'industry')
+    if (!tag) throw new BadRequestException(`Unknown industry: ${key}`)
   }
 
   private async requireOnboarded(userId: string): Promise<User> {
