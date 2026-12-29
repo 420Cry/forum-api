@@ -189,7 +189,7 @@ describe('FollowsService', () => {
 
     const list = await service.listFollowing(UID)
     expect(list).toHaveLength(1)
-    expect(list[0]?.headline).toBe('Fintech / seed')
+    expect(list[0]?.headline).toBe('Fintech / Seed')
   })
 
   it('counts followers and following', async () => {

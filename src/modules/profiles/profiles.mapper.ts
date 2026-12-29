@@ -2,6 +2,7 @@ import type { User } from '../users/entities'
 import { userProfilePath } from '../users/utils/url-key'
 import type { InvestorProfiles } from './entities/investor-profiles.entity'
 import type { StartupProfiles } from './entities/startup-profiles.entity'
+import { STAGE_LABELS, type StageType } from './profiles.type'
 
 export type AccountType = 'user' | 'startup' | 'investor'
 
@@ -179,13 +180,20 @@ export function personalAccountSummary(user: User): AccountSummary {
   }
 }
 
+export function startupHeadline(
+  industryLabel: string,
+  stage: StageType,
+): string {
+  return `${industryLabel} / ${STAGE_LABELS[stage] ?? stage}`
+}
+
 export function startupAccountSummary(
   profile: StartupProfiles,
 ): AccountSummary {
   return {
     id: profile.id,
     name: profile.company_name,
-    headline: `${profile.industry} / ${profile.stage}`,
+    headline: startupHeadline(profile.industry, profile.stage),
     location: null,
     avatarUrl: profile.avatar_url ?? profile.logo_url ?? null,
     href: `/startup/${profile.id}`,

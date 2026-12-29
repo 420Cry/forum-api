@@ -5,18 +5,25 @@ import {
   IsOptional,
   IsString,
   IsUrl,
+  MaxLength,
   Min,
   MinLength,
   ValidateIf,
 } from 'class-validator'
+import {
+  ORG_DESCRIPTION_MAX_LENGTH,
+  ORG_NAME_MAX_LENGTH,
+} from '../profiles.type'
 
 export class CreateInvestorProfileDto {
   @IsString()
   @MinLength(2)
+  @MaxLength(ORG_NAME_MAX_LENGTH)
   firmName!: string
 
   @IsOptional()
   @IsString()
+  @MaxLength(ORG_DESCRIPTION_MAX_LENGTH)
   description?: string
 
   @IsString()
@@ -58,10 +65,12 @@ export class UpdateInvestorProfileDto {
   @IsOptional()
   @IsString()
   @MinLength(2)
+  @MaxLength(ORG_NAME_MAX_LENGTH)
   firmName?: string
 
   @IsOptional()
   @IsString()
+  @MaxLength(ORG_DESCRIPTION_MAX_LENGTH)
   description?: string
 
   @IsOptional()

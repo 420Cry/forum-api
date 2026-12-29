@@ -9,3 +9,7 @@ package-lock.json
 
 #cert
 *.crt
+
+#dbdocs
+.dbdiagram
+docs

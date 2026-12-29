@@ -1,37 +1,46 @@
 import { User } from '../../users/entities'
 import {
   Column,
+  CreateDateColumn,
   Entity,
   JoinColumn,
   ManyToOne,
   PrimaryGeneratedColumn,
   Index,
 } from 'typeorm'
-import { reactableContent, reactionList, reactProfile } from '../reactions.type'
+import { reactableContent, reactionList, reactorTypes } from '../reactions.type'
 import type {
   ReactionType,
   ReactableType,
-  ReactProfileType,
+  ReactorType,
 } from '../reactions.type'
 
 @Entity('reactions')
-@Index(['profile_id', 'reactable_type', 'reactable_id'], { unique: true })
+@Index(
+  'UQ_reactions_target_reactor',
+  ['reactable_type', 'reactable_id', 'reactor_type', 'reactor_id'],
+  { unique: true },
+)
 export class Reactions {
   @PrimaryGeneratedColumn()
   id!: string
 
-  @Column()
-  profile_id!: string
+  @Column('uuid')
+  reacted_by_user_id!: string
 
-  @ManyToOne(() => User)
-  @JoinColumn({ name: 'profile_id' })
+  @ManyToOne(() => User, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'reacted_by_user_id' })
   user!: User
 
   @Column({
     type: 'enum',
-    enum: reactProfile,
+    enum: reactorTypes,
   })
-  reacted_as!: ReactProfileType
+  reactor_type!: ReactorType
+
+  /** User, startup or investor profile id, per `reactor_type`. */
+  @Column('uuid')
+  reactor_id!: string
 
   @Column({
     type: 'enum',
@@ -47,4 +56,7 @@ export class Reactions {
 
   @Column('uuid')
   reactable_id!: string
+
+  @CreateDateColumn()
+  createdAt!: Date
 }
