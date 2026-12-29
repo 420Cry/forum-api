@@ -172,6 +172,8 @@ See [AGENTS.md](./AGENTS.md) and [../ARCHITECTURE.md](../ARCHITECTURE.md) for th
 | POST   | /posts            | Yes  | JWT + verified + onboarded | Create a post |
 | PATCH  | /posts/:id        | Yes  | JWT + verified + onboarded | Update own post (partial) |
 | DELETE | /posts/:id        | Yes  | JWT + verified + onboarded | Soft-delete own post |
+| PUT    | /posts/:id/reaction | Yes | JWT + verified + onboarded | Set an account's reaction (`{ type, reactorType, reactorId }`) |
+| DELETE | /posts/:id/reaction | Yes | JWT + verified + onboarded | Remove an account's reaction (`?reactorType=&reactorId=`) |
 | GET    | /chat/session     | Yes  | JWT + verified + onboarded | Upsert Sendbird user + session token |
 | POST   | /chat/channels    | Yes  | JWT + verified + onboarded | Open or reuse a 1:1 DM (`{ userId }`) |
 | GET    | /chat/unread      | Yes  | JWT + verified + onboarded | Unread message count (0 if chat unset) |
@@ -283,6 +285,10 @@ clears the image.
 Newest-first, keyset-paginated. Pass `?limit=` (1–20, default 10) and `?cursor=` (the
 opaque `nextCursor` from the previous page). A post whose author can't be resolved is
 omitted. `POST` / `PATCH` return `{ "success": true, "post": <PostResponse> }`.
+
+`viewerReaction` is the personal account's reaction by default. Pass `?reactorType=`
+(`user` | `startup` | `investor`) and `?reactorId=` together to read it for an org you own.
+`PUT` / `DELETE /posts/:id/reaction` return `{ "success": true, "reactionInfo": … }`.
 
 ```jsonc
 {

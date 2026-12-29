@@ -6,6 +6,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm'
 import { In, Repository } from 'typeorm'
 import { ProfilesService } from '../profiles/profiles.service'
+import type { AccountRef } from '../profiles/profiles.service'
 import { Reactions } from '../reactions/entities/reactions.entity'
 import type { ReactionType } from '../reactions/reactions.type'
 import {
@@ -15,10 +16,15 @@ import {
 } from './posts.constants'
 import { CreatePostDto, UpdatePostDto } from './dto/post.dto'
 import { FeedQueryDto } from './dto/feed-query.dto'
+import { ReactorDto, SetReactionDto } from './dto/reaction.dto'
 import { Posts } from './entities/posts.entity'
 import { decodeCursor, encodeCursor } from './posts.cursor'
 import { toIso, toPostResponse, toReactionInfo } from './posts.mapper'
-import type { PostFeedResponse, PostResponse } from './posts.mapper'
+import type {
+  PostFeedResponse,
+  PostResponse,
+  ReactionInfo,
+} from './posts.mapper'
 
 type GroupedReactionRow = {
   reactable_id: string
@@ -47,6 +53,12 @@ export class PostsService {
       throw new BadRequestException('Invalid cursor')
     }
 
+    const reactor: AccountRef =
+      q.reactorType && q.reactorId
+        ? { type: q.reactorType, id: q.reactorId }
+        : { type: 'user', id: viewerId }
+    await this.profilesService.assertCanActAs(viewerId, reactor)
+
     const rows = await this.runFeedQuery(viewerId, cursor, limit + 1)
 
     const hasMore = rows.length > limit
@@ -57,7 +69,7 @@ export class PostsService {
         ? encodeCursor({ c: toIso(last.createdAt), i: last.id })
         : null
 
-    const items = await this.hydrate(pageRows, viewerId)
+    const items = await this.hydrate(pageRows, reactor)
     return { items, nextCursor, hasMore }
   }
 
@@ -106,7 +118,7 @@ export class PostsService {
       image_url: dto.imageUrl ?? null,
     })
     const saved = await this.postsRepo.save(post)
-    return this.hydrateOne(saved, viewerId)
+    return this.hydrateOne(saved)
   }
 
   async updatePost(
@@ -121,13 +133,69 @@ export class PostsService {
     if ('imageUrl' in dto) post.image_url = dto.imageUrl ?? null
 
     const saved = await this.postsRepo.save(post)
-    return this.hydrateOne(saved, viewerId)
+    return this.hydrateOne(saved)
   }
 
   async deletePost(viewerId: string, postId: string): Promise<void> {
     const post = await this.loadOwnedPost(viewerId, postId)
     post.deletedAt = new Date()
     await this.postsRepo.save(post)
+  }
+
+  /** Creates or changes the account's reaction to a post. */
+  async setReaction(
+    viewerId: string,
+    postId: string,
+    dto: SetReactionDto,
+  ): Promise<ReactionInfo> {
+    const reactor: AccountRef = { type: dto.reactorType, id: dto.reactorId }
+    await this.profilesService.assertCanActAs(viewerId, reactor)
+    await this.assertVisiblePost(viewerId, postId)
+
+    await this.reactionsRepo.upsert(
+      {
+        reacted_by_user_id: viewerId,
+        reactor_type: reactor.type,
+        reactor_id: reactor.id,
+        type: dto.type,
+        reactable_type: 'post',
+        reactable_id: postId,
+      },
+      ['reactable_type', 'reactable_id', 'reactor_type', 'reactor_id'],
+    )
+    return this.reactionInfoOf(postId, reactor)
+  }
+
+  /** Removes the account's reaction; does nothing if there is none. */
+  async removeReaction(
+    viewerId: string,
+    postId: string,
+    dto: ReactorDto,
+  ): Promise<ReactionInfo> {
+    const reactor: AccountRef = { type: dto.reactorType, id: dto.reactorId }
+    await this.profilesService.assertCanActAs(viewerId, reactor)
+    await this.assertVisiblePost(viewerId, postId)
+
+    await this.reactionsRepo.delete({
+      reactor_type: reactor.type,
+      reactor_id: reactor.id,
+      reactable_type: 'post',
+      reactable_id: postId,
+    })
+    return this.reactionInfoOf(postId, reactor)
+  }
+
+  /** Throws `NotFoundException` unless the post is live and visible to the viewer. */
+  private async assertVisiblePost(
+    viewerId: string,
+    postId: string,
+  ): Promise<void> {
+    const post = await this.postsRepo.findOne({ where: { id: postId } })
+    const visible =
+      post &&
+      !post.deletedAt &&
+      (post.visibility === 'public' || post.created_by_user_id === viewerId)
+    if (!visible) throw new NotFoundException('Post not found')
   }
 
   /** A live post owned by the viewer, else `NotFoundException`. */
@@ -146,12 +214,12 @@ export class PostsService {
     return post
   }
 
-  /** Single-post hydrate; throws if the author can't be resolved. */
-  private async hydrateOne(
-    post: Posts,
-    viewerId: string,
-  ): Promise<PostResponse> {
-    const [response] = await this.hydrate([post], viewerId)
+  /** Single-post hydrate, viewed as its author; throws if the author can't be resolved. */
+  private async hydrateOne(post: Posts): Promise<PostResponse> {
+    const [response] = await this.hydrate([post], {
+      type: post.author_type,
+      id: post.author_id,
+    })
     if (!response) {
       throw new NotFoundException('Author profile not found')
     }
@@ -161,15 +229,41 @@ export class PostsService {
   /** Attach author + reaction info to a batch of posts. */
   private async hydrate(
     posts: Posts[],
-    viewerId: string,
+    reactor: AccountRef,
   ): Promise<PostResponse[]> {
     if (!posts.length) return []
 
     const authorByKey = await this.profilesService.orgAccountSummaries(
       posts.map((p) => ({ type: p.author_type, id: p.author_id })),
     )
-    const postIds = posts.map((p) => p.id)
+    const reactionInfoById = await this.reactionInfoByPost(
+      posts.map((p) => p.id),
+      reactor,
+    )
 
+    const responses: PostResponse[] = []
+    for (const post of posts) {
+      const author = authorByKey.get(`${post.author_type}:${post.author_id}`)
+      const reactionInfo = reactionInfoById.get(post.id)
+      if (!author || !reactionInfo) continue
+      responses.push(toPostResponse(post, author, reactionInfo))
+    }
+    return responses
+  }
+
+  private async reactionInfoOf(
+    postId: string,
+    reactor: AccountRef,
+  ): Promise<ReactionInfo> {
+    const byPost = await this.reactionInfoByPost([postId], reactor)
+    return byPost.get(postId) ?? toReactionInfo([], null)
+  }
+
+  /** Reaction counts per post, plus the reactor's own reaction. */
+  private async reactionInfoByPost(
+    postIds: string[],
+    reactor: AccountRef,
+  ): Promise<Map<string, ReactionInfo>> {
     const grouped = await this.reactionsRepo
       .createQueryBuilder('r')
       .select('r.reactable_id', 'reactable_id')
@@ -181,33 +275,26 @@ export class PostsService {
       .addGroupBy('r.type')
       .getRawMany<GroupedReactionRow>()
 
-    const viewerRows = await this.reactionsRepo.find({
+    const reactorRows = await this.reactionsRepo.find({
       where: {
-        profile_id: viewerId,
+        reactor_type: reactor.type,
+        reactor_id: reactor.id,
         reactable_type: 'post',
         reactable_id: In(postIds),
       },
     })
-    const viewerReactionById = new Map<string, ReactionType>(
-      viewerRows.map((row) => [row.reactable_id, row.type]),
+    const ownReactionById = new Map<string, ReactionType>(
+      reactorRows.map((row) => [row.reactable_id, row.type]),
     )
 
-    const responses: PostResponse[] = []
-    for (const post of posts) {
-      const author = authorByKey.get(`${post.author_type}:${post.author_id}`)
-      if (!author) continue
-
-      const rows = grouped
-        .filter((row) => row.reactable_id === post.id)
-        .map((row) => ({ type: row.type, count: row.count }))
-      responses.push(
-        toPostResponse(
-          post,
-          author,
-          toReactionInfo(rows, viewerReactionById.get(post.id) ?? null),
+    return new Map(
+      postIds.map((postId) => [
+        postId,
+        toReactionInfo(
+          grouped.filter((row) => row.reactable_id === postId),
+          ownReactionById.get(postId) ?? null,
         ),
-      )
-    }
-    return responses
+      ]),
+    )
   }
 }

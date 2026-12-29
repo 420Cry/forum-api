@@ -35,6 +35,7 @@ import { TagKindsAndCatalog1786130000000 } from './migrations/1786130000000-TagK
 import { AddUserDateOfBirth1786140000000 } from './migrations/1786140000000-AddUserDateOfBirth'
 import { AddReactionCreatedAt1786150000000 } from './migrations/1786150000000-AddReactionCreatedAt'
 import { PostAuthorship1786160000000 } from './migrations/1786160000000-PostAuthorship'
+import { ReactionReactor1786170000000 } from './migrations/1786170000000-ReactionReactor'
 
 const dbHost = process.env.DB_HOST || '127.0.0.1'
 const dbUsername = process.env.DB_USERNAME || 'postgres'
@@ -100,5 +101,6 @@ export default new DataSource({
     AddUserDateOfBirth1786140000000,
     AddReactionCreatedAt1786150000000,
     PostAuthorship1786160000000,
+    ReactionReactor1786170000000,
   ],
 })

@@ -10,6 +10,7 @@ import { ILike, In, Not, Repository } from 'typeorm'
 import { Follows } from '../follows/entities/follows.entity'
 import type { FollowTargetType } from '../follows/follows.type'
 import type { PostAuthorType } from '../posts/posts.type'
+import type { ReactorType } from '../reactions/reactions.type'
 import { TagsService } from '../tags/tags.service'
 import type { User } from '../users/entities'
 import { UsersService } from '../users/users.service'
@@ -42,6 +43,7 @@ import {
 type FindSort = 'newest' | 'name'
 
 export type OrgRef = { type: PostAuthorType; id: string }
+export type AccountRef = { type: ReactorType; id: string }
 
 /** Comma-separated query values → unique non-empty tokens. */
 function parseMulti(value?: string): string[] {
@@ -444,13 +446,23 @@ export class ProfilesService {
     if (!profile) throw new NotFoundException('Target investor not found')
   }
 
+  /** Throws `ForbiddenException` unless the account is the user or their org. */
+  async assertCanActAs(userId: string, account: AccountRef): Promise<void> {
+    if (account.type !== 'user') {
+      return this.assertOwnsOrg(userId, { type: account.type, id: account.id })
+    }
+    if (account.id !== userId) {
+      throw new ForbiddenException('You cannot act as this account')
+    }
+  }
+
   /** Throws `ForbiddenException` unless `userId` owns the org. */
   async assertOwnsOrg(userId: string, org: OrgRef): Promise<void> {
     const repo: Repository<StartupProfiles | InvestorProfiles> =
       org.type === 'startup' ? this.startupRepo : this.investorRepo
     const profile = await repo.findOne({ where: { id: org.id } })
     if (!profile || profile.user_id !== userId) {
-      throw new ForbiddenException('You cannot post as this account')
+      throw new ForbiddenException('You cannot act as this account')
     }
   }
 

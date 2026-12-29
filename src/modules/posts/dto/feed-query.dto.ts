@@ -1,5 +1,18 @@
 import { Type } from 'class-transformer'
-import { IsInt, IsOptional, IsString, Min } from 'class-validator'
+import {
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Min,
+  ValidateIf,
+} from 'class-validator'
+import { reactorTypes } from '../../reactions/reactions.type'
+import type { ReactorType } from '../../reactions/reactions.type'
+
+const hasReactor = (q: FeedQueryDto) =>
+  q.reactorType !== undefined || q.reactorId !== undefined
 
 /** Query params for `GET /posts`; the service clamps `limit` to its ceiling. */
 export class FeedQueryDto {
@@ -12,4 +25,13 @@ export class FeedQueryDto {
   @IsOptional()
   @IsString()
   cursor?: string
+
+  /** Account whose reactions fill `viewerReaction`; needs `reactorId` too. */
+  @ValidateIf(hasReactor)
+  @IsIn(reactorTypes)
+  reactorType?: ReactorType
+
+  @ValidateIf(hasReactor)
+  @IsUUID()
+  reactorId?: string
 }

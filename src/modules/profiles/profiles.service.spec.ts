@@ -516,6 +516,29 @@ describe('ProfilesService', () => {
     })
   })
 
+  describe('assertCanActAs', () => {
+    const ORG = '44444444-4444-4444-4444-444444444444'
+
+    it('passes for the user themselves', async () => {
+      await expect(
+        service.assertCanActAs(UID, { type: 'user', id: UID }),
+      ).resolves.toBeUndefined()
+    })
+
+    it('403s for another user', async () => {
+      await expect(
+        service.assertCanActAs(UID, { type: 'user', id: ORG }),
+      ).rejects.toThrow(ForbiddenException)
+    })
+
+    it('checks org ownership for an org account', async () => {
+      startupRepo.findOne.mockResolvedValue({ id: ORG, user_id: 'someone' })
+      await expect(
+        service.assertCanActAs(UID, { type: 'startup', id: ORG }),
+      ).rejects.toThrow(ForbiddenException)
+    })
+  })
+
   describe('orgAccountSummaries', () => {
     const S1 = '55555555-5555-5555-5555-555555555555'
     const I1 = '66666666-6666-6666-6666-666666666666'

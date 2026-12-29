@@ -92,9 +92,15 @@ describe('PostsService', () => {
     create: jest.Mock
     createQueryBuilder: jest.Mock
   }
-  let reactionsRepo: { find: jest.Mock; createQueryBuilder: jest.Mock }
+  let reactionsRepo: {
+    find: jest.Mock
+    upsert: jest.Mock
+    delete: jest.Mock
+    createQueryBuilder: jest.Mock
+  }
   let profilesService: {
     assertOwnsOrg: jest.Mock
+    assertCanActAs: jest.Mock
     orgAccountSummaries: jest.Mock
   }
   let postsQb: Chain
@@ -112,10 +118,13 @@ describe('PostsService', () => {
     }
     reactionsRepo = {
       find: jest.fn().mockResolvedValue([]),
+      upsert: jest.fn().mockResolvedValue(undefined),
+      delete: jest.fn().mockResolvedValue(undefined),
       createQueryBuilder: jest.fn(() => reactionsQb),
     }
     profilesService = {
       assertOwnsOrg: jest.fn().mockResolvedValue(undefined),
+      assertCanActAs: jest.fn().mockResolvedValue(undefined),
       orgAccountSummaries: jest.fn((refs: OrgRef[]) =>
         Promise.resolve(summariesFor(refs)),
       ),
@@ -250,6 +259,132 @@ describe('PostsService', () => {
       expect(reactionInfo.counts.insight).toBe(1)
       expect(reactionInfo.counts.watch).toBe(0)
       expect(reactionInfo.viewerReaction).toBe('celebrate')
+    })
+  })
+
+  describe('getFeed reactor', () => {
+    const whereOf = () =>
+      (reactionsRepo.find.mock.calls[0] as [{ where: Partial<Reactions> }])[0]
+        .where
+
+    beforeEach(() => {
+      postsQb.getMany.mockResolvedValue([makePost({ id: POST_A })])
+    })
+
+    it('reads reactions of the personal account by default', async () => {
+      await service.getFeed(VIEWER, {})
+      expect(whereOf()).toMatchObject({
+        reactor_type: 'user',
+        reactor_id: VIEWER,
+      })
+    })
+
+    it('reads reactions of the requested org', async () => {
+      await service.getFeed(VIEWER, {
+        reactorType: 'startup',
+        reactorId: STARTUP,
+      })
+      expect(profilesService.assertCanActAs).toHaveBeenCalledWith(VIEWER, {
+        type: 'startup',
+        id: STARTUP,
+      })
+      expect(whereOf()).toMatchObject({
+        reactor_type: 'startup',
+        reactor_id: STARTUP,
+      })
+    })
+
+    it('403s for an account the viewer does not own', async () => {
+      profilesService.assertCanActAs.mockRejectedValue(new ForbiddenException())
+      await expect(
+        service.getFeed(VIEWER, { reactorType: 'user', reactorId: OTHER }),
+      ).rejects.toBeInstanceOf(ForbiddenException)
+      expect(postsQb.getMany).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('reactions', () => {
+    const asStartup = { reactorType: 'startup', reactorId: STARTUP } as const
+
+    it('upserts on the target + reactor columns and returns fresh counts', async () => {
+      postsRepo.findOne.mockResolvedValue(
+        makePost({ created_by_user_id: OTHER }),
+      )
+      reactionsQb.getRawMany.mockResolvedValue([
+        { reactable_id: POST_A, type: 'back', count: '1' },
+        { reactable_id: POST_A, type: 'signal', count: '1' },
+      ])
+      reactionsRepo.find.mockResolvedValue([
+        { reactable_id: POST_A, type: 'signal' },
+      ])
+
+      const info = await service.setReaction(VIEWER, POST_A, {
+        ...asStartup,
+        type: 'signal',
+      })
+
+      expect(reactionsRepo.upsert).toHaveBeenCalledWith(
+        {
+          reacted_by_user_id: VIEWER,
+          reactor_type: 'startup',
+          reactor_id: STARTUP,
+          type: 'signal',
+          reactable_type: 'post',
+          reactable_id: POST_A,
+        },
+        ['reactable_type', 'reactable_id', 'reactor_type', 'reactor_id'],
+      )
+      expect(info.total).toBe(2)
+      expect(info.viewerReaction).toBe('signal')
+    })
+
+    it('403s and saves nothing for an account the viewer does not own', async () => {
+      profilesService.assertCanActAs.mockRejectedValue(new ForbiddenException())
+      await expect(
+        service.setReaction(VIEWER, POST_A, { ...asStartup, type: 'back' }),
+      ).rejects.toBeInstanceOf(ForbiddenException)
+      await expect(
+        service.removeReaction(VIEWER, POST_A, asStartup),
+      ).rejects.toBeInstanceOf(ForbiddenException)
+      expect(reactionsRepo.upsert).not.toHaveBeenCalled()
+      expect(reactionsRepo.delete).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['missing', null],
+      ['deleted', makePost({ deletedAt: new Date() })],
+      [
+        "someone else's private",
+        makePost({ visibility: 'private', created_by_user_id: OTHER }),
+      ],
+    ])('404s for a %s post', async (_, post) => {
+      postsRepo.findOne.mockResolvedValue(post)
+      await expect(
+        service.setReaction(VIEWER, POST_A, { ...asStartup, type: 'back' }),
+      ).rejects.toBeInstanceOf(NotFoundException)
+      await expect(
+        service.removeReaction(VIEWER, POST_A, asStartup),
+      ).rejects.toBeInstanceOf(NotFoundException)
+      expect(reactionsRepo.upsert).not.toHaveBeenCalled()
+      expect(reactionsRepo.delete).not.toHaveBeenCalled()
+    })
+
+    it('allows reacting to your own private post', async () => {
+      postsRepo.findOne.mockResolvedValue(makePost({ visibility: 'private' }))
+      await service.setReaction(VIEWER, POST_A, { ...asStartup, type: 'back' })
+      expect(reactionsRepo.upsert).toHaveBeenCalledTimes(1)
+    })
+
+    it("removes only that account's reaction", async () => {
+      postsRepo.findOne.mockResolvedValue(makePost({}))
+      const info = await service.removeReaction(VIEWER, POST_A, asStartup)
+      expect(reactionsRepo.delete).toHaveBeenCalledWith({
+        reactor_type: 'startup',
+        reactor_id: STARTUP,
+        reactable_type: 'post',
+        reactable_id: POST_A,
+      })
+      expect(info.viewerReaction).toBeNull()
     })
   })
 
